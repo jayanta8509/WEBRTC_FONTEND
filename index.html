@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WebRTC Voice Call</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+        }
+
+        .container {
+            background: white;
+            border-radius: 20px;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+            padding: 40px;
+            max-width: 600px;
+            width: 100%;
+        }
+
+        h1 {
+            color: #333;
+            margin-bottom: 30px;
+            text-align: center;
+            font-size: 28px;
+        }
+
+        .config-section {
+            margin-bottom: 25px;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 8px;
+            color: #555;
+            font-weight: 600;
+        }
+
+        input[type="text"] {
+            width: 100%;
+            padding: 12px;
+            border: 2px solid #e0e0e0;
+            border-radius: 8px;
+            font-size: 16px;
+            transition: border-color 0.3s;
+        }
+
+        input[type="text"]:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+
+        .button-group {
+            display: flex;
+            gap: 10px;
+            margin-top: 20px;
+        }
+
+        button {
+            flex: 1;
+            padding: 14px;
+            font-size: 16px;
+            font-weight: 600;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+
+        button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .btn-join {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+        }
+
+        .btn-join:hover:not(:disabled) {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
+        }
+
+        .btn-leave {
+            background: #e74c3c;
+            color: white;
+        }
+
+        .btn-leave:hover:not(:disabled) {
+            background: #c0392b;
+            transform: translateY(-2px);
+        }
+
+        .btn-mute {
+            background: #3498db;
+            color: white;
+            margin-top: 10px;
+        }
+
+        .btn-mute:hover:not(:disabled) {
+            background: #2980b9;
+        }
+
+        .btn-mute.muted {
+            background: #95a5a6;
+        }
+
+        .status {
+            margin: 20px 0;
+            padding: 15px;
+            border-radius: 8px;
+            text-align: center;
+            font-weight: 600;
+        }
+
+        .status.disconnected {
+            background: #ecf0f1;
+            color: #7f8c8d;
+        }
+
+        .status.connected {
+            background: #d4edda;
+            color: #155724;
+        }
+
+        .status.connecting {
+            background: #fff3cd;
+            color: #856404;
+        }
+
+        #peers {
+            margin-top: 20px;
+        }
+
+        .peer {
+            padding: 12px;
+            margin: 8px 0;
+            background: linear-gradient(135deg, #e3f2fd 0%, #bbdefb 100%);
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .peer::before {
+            content: "🎤";
+            font-size: 20px;
+        }
+
+        .peer-id {
+            font-weight: 600;
+            color: #1976d2;
+        }
+
+        .info-box {
+            background: #f8f9fa;
+            padding: 15px;
+            border-radius: 8px;
+            margin-top: 20px;
+            font-size: 14px;
+            color: #666;
+        }
+
+        .info-box strong {
+            color: #333;
+        }
+
+        @media (max-width: 600px) {
+            .container {
+                padding: 20px;
+            }
+
+            h1 {
+                font-size: 24px;
+            }
+
+            .button-group {
+                flex-direction: column;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🎙️ WebRTC Voice Call</h1>
+        
+        <div class="config-section">
+            <label for="serverUrl">Server URL (WebSocket)</label>
+            <input type="text" id="serverUrl" placeholder="ws://localhost:8000" value="ws://localhost:8000">
+        </div>
+
+        <div class="config-section">
+            <label for="roomId">Room ID</label>
+            <input type="text" id="roomId" placeholder="Enter Room ID (e.g., room123)">
+        </div>
+
+        <div class="button-group">
+            <button class="btn-join" id="joinBtn">Join Room</button>
+            <button class="btn-leave" id="leaveBtn" disabled>Leave Room</button>
+        </div>
+
+        <button class="btn-mute" id="muteBtn" disabled>Mute Microphone</button>
+
+        <div class="status disconnected" id="status">Not connected</div>
+
+        <div id="peers"></div>
+
+        <div class="info-box">
+            <strong>Your Client ID:</strong> <span id="clientIdDisplay"></span>
+        </div>
+    </div>
+
+    <script>
+        // Generate unique client ID
+        const clientId = Math.random().toString(36).substring(7);
+        document.getElementById('clientIdDisplay').textContent = clientId;
+
+        let ws = null;
+        let roomId = null;
+        let peerConnections = {};
+        let localStream = null;
+        let isMuted = false;
+
+        const config = {
+            iceServers: [
+                { urls: 'stun:stun.l.google.com:19302' },
+                { urls: 'stun:stun1.l.google.com:19302' },
+                { urls: 'stun:stun2.l.google.com:19302' }
+            ]
+        };
+
+        // UI Elements
+        const statusEl = document.getElementById('status');
+        const joinBtn = document.getElementById('joinBtn');
+        const leaveBtn = document.getElementById('leaveBtn');
+        const muteBtn = document.getElementById('muteBtn');
+        const peersEl = document.getElementById('peers');
+        const serverUrlInput = document.getElementById('serverUrl');
+        const roomIdInput = document.getElementById('roomId');
+
+        // Update status display
+        function updateStatus(message, type = 'disconnected') {
+            statusEl.textContent = message;
+            statusEl.className = `status ${type}`;
+        }
+
+        // Get local audio stream
+        async function getLocalStream() {
+            try {
+                localStream = await navigator.mediaDevices.getUserMedia({ 
+                    audio: {
+                        echoCancellation: true,
+                        noiseSuppression: true,
+                        autoGainControl: true
+                    }, 
+                    video: false 
+                });
+                console.log('Microphone access granted');
+                return true;
+            } catch (err) {
+                console.error('Error accessing microphone:', err);
+                alert('Could not access microphone. Please check permissions.');
+                return false;
+            }
+        }
+
+        // Create peer connection
+        function createPeerConnection(peerId) {
+            const pc = new RTCPeerConnection(config);
+            
+            // Add local stream tracks
+            if (localStream) {
+                localStream.getTracks().forEach(track => {
+                    pc.addTrack(track, localStream);
+                });
+            }
+
+            // Handle ICE candidates
+            pc.onicecandidate = (event) => {
+                if (event.candidate && ws && ws.readyState === WebSocket.OPEN) {
+                    ws.send(JSON.stringify({
+                        type: 'ice_candidate',
+                        candidate: event.candidate,
+                        target: peerId
+                    }));
+                }
+            };
+
+            // Handle incoming tracks
+            pc.ontrack = (event) => {
+                console.log('Received remote track from', peerId);
+                const audio = new Audio();
+                audio.srcObject = event.streams[0];
+                audio.autoplay = true;
+                audio.play().catch(e => console.error('Error playing audio:', e));
+            };
+
+            // Handle connection state changes
+            pc.onconnectionstatechange = () => {
+                console.log(`Connection state with ${peerId}:`, pc.connectionState);
+            };
+
+            peerConnections[peerId] = pc;
+            return pc;
+        }
+
+        // Create and send offer
+        async function createOffer(peerId) {
+            try {
+                const pc = createPeerConnection(peerId);
+                const offer = await pc.createOffer();
+                await pc.setLocalDescription(offer);
+                
+                ws.send(JSON.stringify({
+                    type: 'offer',
+                    offer: offer,
+                    target: peerId
+                }));
+                console.log('Sent offer to', peerId);
+            } catch (err) {
+                console.error('Error creating offer:', err);
+            }
+        }
+
+        // Join room
+        joinBtn.onclick = async () => {
+            const serverUrl = serverUrlInput.value.trim();
+            roomId = roomIdInput.value.trim();
+            
+            if (!serverUrl) {
+                alert('Please enter server URL');
+                return;
+            }
+
+            if (!roomId) {
+                alert('Please enter a room ID');
+                return;
+            }
+
+            updateStatus('Requesting microphone access...', 'connecting');
+
+            if (!await getLocalStream()) {
+                updateStatus('Failed to access microphone', 'disconnected');
+                return;
+            }
+
+            updateStatus('Connecting to server...', 'connecting');
+
+            try {
+                const wsUrl = `${serverUrl}/ws/${clientId}`;
+                ws = new WebSocket(wsUrl);
+                
+                ws.onopen = () => {
+                    console.log('WebSocket connected');
+                    ws.send(JSON.stringify({ type: 'join', room: roomId }));
+                    updateStatus(`Connected to room: ${roomId}`, 'connected');
+                    joinBtn.disabled = true;
+                    leaveBtn.disabled = false;
+                    muteBtn.disabled = false;
+                    serverUrlInput.disabled = true;
+                    roomIdInput.disabled = true;
+                };
+
+                ws.onmessage = async (event) => {
+                    const data = JSON.parse(event.data);
+                    console.log('Received message:', data.type);
+
+                    if (data.type === 'room_joined') {
+                        console.log('Room joined. Existing members:', data.members);
+                        data.members.forEach(peerId => {
+                            createOffer(peerId);
+                            addPeerToUI(peerId);
+                        });
+                    } else if (data.type === 'user_joined') {
+                        console.log('New user joined:', data.client_id);
+                        addPeerToUI(data.client_id);
+                    } else if (data.type === 'offer') {
+                        console.log('Received offer from', data.from);
+                        const pc = createPeerConnection(data.from);
+                        await pc.setRemoteDescription(new RTCSessionDescription(data.offer));
+                        const answer = await pc.createAnswer();
+                        await pc.setLocalDescription(answer);
+                        
+                        ws.send(JSON.stringify({
+                            type: 'answer',
+                            answer: answer,
+                            target: data.from
+                        }));
+                    } else if (data.type === 'answer') {
+                        console.log('Received answer from', data.from);
+                        const pc = peerConnections[data.from];
+                        if (pc) {
+                            await pc.setRemoteDescription(new RTCSessionDescription(data.answer));
+                        }
+                    } else if (data.type === 'ice_candidate') {
+                        console.log('Received ICE candidate from', data.from);
+                        const pc = peerConnections[data.from];
+                        if (pc) {
+                            await pc.addIceCandidate(new RTCIceCandidate(data.candidate));
+                        }
+                    } else if (data.type === 'user_left') {
+                        console.log('User left:', data.client_id);
+                        if (peerConnections[data.client_id]) {
+                            peerConnections[data.client_id].close();
+                            delete peerConnections[data.client_id];
+                            removePeerFromUI(data.client_id);
+                        }
+                    }
+                };
+
+                ws.onerror = (error) => {
+                    console.error('WebSocket error:', error);
+                    updateStatus('Connection error', 'disconnected');
+                };
+
+                ws.onclose = () => {
+                    console.log('WebSocket closed');
+                    cleanup();
+                };
+
+            } catch (err) {
+                console.error('Connection error:', err);
+                updateStatus('Failed to connect', 'disconnected');
+            }
+        };
+
+        // Leave room
+        leaveBtn.onclick = () => {
+            if (ws) ws.close();
+            cleanup();
+        };
+
+        // Toggle mute
+        muteBtn.onclick = () => {
+            if (!localStream) return;
+            
+            isMuted = !isMuted;
+            localStream.getAudioTracks().forEach(track => {
+                track.enabled = !isMuted;
+            });
+            
+            muteBtn.textContent = isMuted ? 'Unmute Microphone' : 'Mute Microphone';
+            muteBtn.classList.toggle('muted', isMuted);
+        };
+
+        // Cleanup on disconnect
+        function cleanup() {
+            if (localStream) {
+                localStream.getTracks().forEach(track => track.stop());
+                localStream = null;
+            }
+            
+            Object.values(peerConnections).forEach(pc => pc.close());
+            peerConnections = {};
+            
+            peersEl.innerHTML = '';
+            updateStatus('Not connected', 'disconnected');
+            
+            joinBtn.disabled = false;
+            leaveBtn.disabled = true;
+            muteBtn.disabled = true;
+            muteBtn.textContent = 'Mute Microphone';
+            muteBtn.classList.remove('muted');
+            serverUrlInput.disabled = false;
+            roomIdInput.disabled = false;
+            isMuted = false;
+        }
+
+        // UI helpers
+        function addPeerToUI(peerId) {
+            if (document.getElementById(`peer-${peerId}`)) return;
+            
+            const peerDiv = document.createElement('div');
+            peerDiv.className = 'peer';
+            peerDiv.id = `peer-${peerId}`;
+            peerDiv.innerHTML = `<span class="peer-id">${peerId}</span>`;
+            peersEl.appendChild(peerDiv);
+        }
+
+        function removePeerFromUI(peerId) {
+            const peerDiv = document.getElementById(`peer-${peerId}`);
+            if (peerDiv) peerDiv.remove();
+        }
+    </script>
+</body>
+</html>
